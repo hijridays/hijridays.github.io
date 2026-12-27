@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>عداد هجري</title>
+<meta name="description" content="كم بقي وكم مضى، بالتاريخ الهجري والميلادي">
+<meta name="robots" content="noindex">
+<meta property="og:title" content="عداد هجري · Hijri Days">
+<meta property="og:description" content="كم بقي وكم مضى، بالتاريخ الهجري والميلادي">
+<meta property="og:image" content="https://hijridays.github.io/icon.png">
+<meta property="og:url" content="https://hijridays.github.io/">
+<link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;padding:24px 16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#0b3b42;color:#fff;font:17px/1.5 -apple-system,"SF Arabic",system-ui,"Noto Sans Arabic",sans-serif;text-align:center}
+#card{width:100%;max-width:380px;min-height:440px;padding:28px 20px;border-radius:28px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+#card svg{width:42px;height:42px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+h1{margin:4px 0;font-size:32px;line-height:1.3;overflow-wrap:anywhere;max-width:100%}
+.dir,.unit{font-size:20px;font-weight:600}.num{font-size:92px;font-weight:700;line-height:1.05}.word{font-size:64px;font-weight:700}
+.msg{margin-top:10px;font-size:20px;font-weight:600;overflow-wrap:anywhere;max-width:100%}
+#add{display:block;width:100%;max-width:380px;padding:15px;border-radius:16px;background:#fff;color:#0b3b42;font-weight:700;text-decoration:none}
+#add:focus-visible{outline:3px solid #ffd9c7;outline-offset:3px}
+footer{display:flex;align-items:center;gap:12px;max-width:380px;text-align:start;font-size:15px}
+footer img{width:52px;height:52px;border-radius:12px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main id="card" hidden></main>
+<a id="add" hidden></a>
+<p id="bad" hidden></p>
+<footer><img src="icon.png" alt="" onerror="this.remove()"><div><b id="app"></b><br><span id="about"></span></div></footer>
+<script>
+// Dates are whole day numbers (days since 1970-01-01), so time zones never shift them.
+const DAY = 864e5;
+const today = () => { const d = new Date(); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY; };
+
+const greg = {
+  parts(n) { const d = new Date(n * DAY); return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate() }; },
+  first(y, m) { return Date.UTC(y, m - 1, 1) / DAY; }
+};
+
+// Umm al-Qura calendar, from the browser itself
+const hijriFormat = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn',
+  { timeZone: 'UTC', year: 'numeric', month: 'numeric', day: 'numeric' });
+const hijriCache = new Map();
+const hijri = {
+  parts(n) {
+    let r = hijriCache.get(n);
+    if (!r) {
+      const p = {};
+      for (const x of hijriFormat.formatToParts(new Date(n * DAY))) p[x.type] = parseInt(x.value, 10);
+      r = { y: p.year, m: p.month, d: p.day };
+      hijriCache.set(n, r);
+    }
+    return r;
+  },
+  first(y, m) {
+    y += Math.floor((m - 1) / 12); m = ((m - 1) % 12 + 12) % 12 + 1;
+    let n = Math.round((y - 1) * 354.36707 + (m - 1) * 29.53059) - 492148;
+    for (let i = 0; i < 8; i++) {
+      const h = hijri.parts(n);
+      const diff = Math.round(((y - h.y) * 12 + m - h.m) * 29.53059) + 1 - h.d;
+      if (!diff) break;
+      n += diff;
+    }
+    return n;
+  }
+};
+
+const calOf = e => e.cal === 'greg' ? greg : hijri;
+const monthLength = (cal, y, m) => cal.first(y, m + 1) - cal.first(y, m);
+const makeDay = (cal, y, m, d) => cal.first(y, m) + d - 1;
+
+function addMonths(cal, n, k) {
+  const p = cal.parts(n), i = p.y * 12 + p.m - 1 + k;
+  const y = Math.floor(i / 12), m = i % 12 + 1;
+  return cal.first(y, m) + Math.min(p.d, monthLength(cal, y, m)) - 1;
+}
+
+// Whole months, then left-over days, between two days
+function between(cal, a, b) {
+  if (a > b) [a, b] = [b, a];
+  const p = cal.parts(a), q = cal.parts(b);
+  let months = (q.y - p.y) * 12 + q.m - p.m;
+  while (months > 0 && addMonths(cal, a, months) > b) months--;
+  return { months, y: Math.floor(months / 12), m: months % 12, d: b - addMonths(cal, a, months) };
+}
+
+// The day an event counts to: the next one when it repeats
+function targetOf(e, now = today()) {
+  const cal = calOf(e), shift = e.cal === 'greg' ? 0 : e.offset || 0, base = e.n + shift;
+  if (e.rule === 'none' || base >= now) return base;
+  if (e.rule === 'daily') return now;
+  if (e.rule === 'weekly') return now + (7 - (now - e.n) % 7) % 7;
+  const want = cal.parts(e.n), from = now - shift, cur = cal.parts(from);
+  for (let i = 0; i < 4; i++) {
+    const n = e.rule === 'monthly' ? makeDay(cal, cur.y, cur.m + i, want.d) : makeDay(cal, cur.y + i, want.m, want.d);
+    if (n >= from) return n + shift;
+  }
+  return base;
+}
+// The order of these lists matches the app. Only add at the end.
+const RULES = ['none', 'daily', 'weekly', 'monthly', 'yearly'];
+const COLORS = ['#007aff', '#34c759', '#30b0c7', '#af52de', '#ff2d55', '#ff9500', '#a2845e'];
+const ICONS = [
+  '<path d="M8 2v3" /> <path d="M16 2v3" /> <rect x="3" y="3" width="18" height="18" rx="2" /> <path d="M3 9h18" />',
+  '<path d="M18 5h4" /> <path d="M20 3v4" /> <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" />',
+  '<path d="M12 7v14" /> <path d="M20 11v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8" /> <path d="M7.5 7a1 1 0 0 1 0-5A4.8 8 0 0 1 12 7a4.8 8 0 0 1 4.5-5 1 1 0 0 1 0 5" /> <rect x="3" y="7" width="18" height="4" rx="1" />',
+  '<path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5" />',
+  '<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z" />',
+  '<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2" />',
+  '<path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528" />',
+  '<path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /> <path d="M20 2v4" /> <path d="M22 4h-4" /> <circle cx="4" cy="20" r="2" />',
+  '<path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" /> <rect width="20" height="14" x="2" y="6" rx="2" />',
+  '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /> <path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />',
+  '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2" /> <circle cx="7" cy="17" r="2" /> <path d="M9 17h6" /> <circle cx="17" cy="17" r="2" />',
+  '<rect width="20" height="12" x="2" y="6" rx="2" /> <circle cx="12" cy="12" r="2" /> <path d="M6 12h.01M18 12h.01" />'
+];
+const EN_NAMES = { 'رأس السنة الهجرية': 'Hijri New Year', 'رأس السنة الميلادية': "New Year's Day", 'رمضان': 'Ramadan', 'يوم عرفة': 'Day of Arafah', 'عيد الفطر': 'Eid al-Fitr', 'عيد الأضحى': 'Eid al-Adha', 'يوم التأسيس': 'Saudi Founding Day', 'اليوم الوطني السعودي': 'Saudi National Day' };
+const MONTHS = {
+  ar: [['محرم', 'صفر', 'ربيع الأول', 'ربيع الآخر', 'جمادى الأولى', 'جمادى الآخرة', 'رجب', 'شعبان', 'رمضان', 'شوال', 'ذو القعدة', 'ذو الحجة'], ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر']],
+  en: [['Muharram', 'Safar', 'Rabiʻ I', 'Rabiʻ II', 'Jumada I', 'Jumada II', 'Rajab', 'Shaʻban', 'Ramadan', 'Shawwal', 'Dhuʻl-Qiʻdah', 'Dhuʻl-Hijjah'], ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']] };
+const ar = /^ar/i.test(navigator.language || 'ar'), tr = (a, e) => ar ? a : e;
+const $ = id => document.getElementById(id);
+const word = (n, a, e) => !ar ? e + (n === 1 ? '' : 's') : n === 2 ? a[1] : n % 100 >= 3 && n % 100 <= 10 ? a[2] : n % 100 >= 11 ? a[3] : a[0];
+
+// Everything after # stays in the visitor's browser and is never sent to the server
+function read(raw) {
+  try {
+    if (raw.length > 1000 || !/^1[\w-]+z$/.test(raw)) return null;
+    const bytes = Uint8Array.from(atob(raw.slice(1, -1).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    const f = new TextDecoder('utf-8', { fatal: true }).decode(bytes).split('\n');
+    const v = +f[1], y = Math.floor(v / 10000), m = Math.floor(v / 100) % 100, d = v % 100;
+    if (f.length !== 10 || !f[0] || !(y >= 1850 && y <= 2150 && m >= 1 && m <= 12 && d >= 1 && d <= 31)) return null;
+    return { title: [...f[0]].slice(0, 50).join(''), n: Date.UTC(y, m - 1, d) / DAY, rule: RULES[f[2]] || 'none', color: COLORS[f[3]] || COLORS[0],
+      icon: ICONS[f[4]] || ICONS[0], cal: f[5] === 'g' ? 'greg' : '', offset: Math.max(-1, Math.min(1, +f[6] || 0)), since: f[8] === '1', message: [...f[9]].slice(0, 60).join('') };
+  } catch { return null; }
+}
+function line(n, i) {
+  const p = [hijri, greg][i].parts(n);
+  return `${p.d} ${MONTHS[ar ? 'ar' : 'en'][i][p.m - 1]} ${p.y} ` + (i ? tr('م', 'AD') : tr('هـ', 'H'));
+}
+function put(cls, text, tag = 'div') { const x = document.createElement(tag); x.className = cls; x.textContent = text; x.dir = 'auto'; $('card').append(x); }
+
+let shown;
+function show() {
+  shown = today();
+  document.documentElement.lang = tr('ar', 'en'); document.documentElement.dir = tr('rtl', 'ltr');
+  $('app').textContent = tr('عداد هجري', 'Hijri Days');
+  $('about').textContent = tr('يحسب كم بقي على مناسباتك وكم مضى عليها، بالهجري والميلادي. التطبيق في مرحلة التجربة.', 'Counts the days to and since your occasions, in Hijri and Gregorian. The app is in testing.');
+  const raw = location.hash.slice(1), e = raw && read(raw);
+  $('card').hidden = !e; $('bad').hidden = !raw || !!e; $('add').hidden = true;
+  $('bad').textContent = tr('هذا الرابط غير مكتمل. اطلب من المرسل إرساله مرة أخرى.', 'This link is incomplete. Ask the sender to send it again.');
+  if (!e) return;
+  const ref = e.since ? e.n : targetOf(e, shown), days = Math.abs(ref - shown);
+  $('card').innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${e.icon}</svg>`;
+  $('card').style.background = `linear-gradient(#0003,#0003),linear-gradient(color-mix(in srgb,${e.color} 85%,#fff),${e.color})`;
+  const name = tr(e.title, EN_NAMES[e.title] || e.title);
+  put('', name, 'h1');
+  document.title = name + ' · ' + tr('عداد هجري', 'Hijri Days');
+  if (!days) put('word', tr('اليوم', 'Today'));
+  else {
+    const years = ref < shown ? between(calOf(e), ref, shown).y : 0;
+    put('dir', ref < shown ? tr('مضى', 'Since') : tr('باقي', 'Left'));
+    put('num', years || days);
+    put('unit', years ? word(years, ['سنة', 'سنتان', 'سنوات', 'سنة'], 'year') : word(days, ['يوم', 'يومان', 'أيام', 'يوماً'], 'day'));
+  }
+  put('', line(ref, 0)); put('', line(ref, 1));
+  if (e.message) put('msg', e.message);
+  if (/iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) {
+    $('add').hidden = false; $('add').href = 'hijridays://add/' + raw;
+    $('add').textContent = tr('لديّ التطبيق، أضفها عندي', 'I have the app, add it');
+  }
+}
+show();
+addEventListener('hashchange', show);
+document.addEventListener('visibilitychange', () => { if (today() !== shown) show(); });
+</script>
+</body>
+</html>
