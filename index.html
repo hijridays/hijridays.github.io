@@ -178,7 +178,7 @@ function show() {
   put('', line(ref, 0)); put('', line(ref, 1));
   if (e.time !== null && !e.since) put('', tr('الساعة ', 'At ') + (Math.floor(e.time / 60) % 12 || 12) + ':' + String(e.time % 60).padStart(2, '0') + (e.time < 720 ? tr(' ص', ' AM') : tr(' م', ' PM')));
   if (e.message) put('msg', e.message);
-  if (/iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) {
+  if (/iPhone|iPad|Android/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) {
     $('add').hidden = false; $('add').href = 'hijridays://add/' + raw;
     $('add').textContent = tr('لديّ التطبيق، أضفها عندي', 'I have the app, add it');
   }
